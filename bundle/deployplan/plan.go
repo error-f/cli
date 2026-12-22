@@ -528,7 +528,6 @@ func (p *Plan) GetActions() []Action {
 			OtherObject: entry.OtherObject,
 			StateOnly:   entry.StateOnly,
 			ChangesID:   entry.ChangesID,
-			WithParent:  entry.WithParent != "",
 		})
 	}
 
