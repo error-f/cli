@@ -18,6 +18,7 @@ import (
 	"github.com/databricks/cli/libs/env"
 	"github.com/databricks/cli/libs/httptransport"
 	"github.com/databricks/cli/libs/retry"
+	"github.com/databricks/cli/libs/structs/structpath"
 	"github.com/databricks/cli/libs/testserver"
 	"github.com/databricks/databricks-sdk-go"
 	"github.com/databricks/databricks-sdk-go/apierr"
@@ -845,4 +846,61 @@ func TestAppDoCreate_RejectsTakenNameAfterSDKRetriedReset(t *testing.T) {
 	_, err := s.doCreate(t)
 	require.ErrorContains(t, err, "app test-app exists but was not created by this deployment")
 	requireStatus(t, err, 409)
+}
+
+// The acceptance tests cover a workspace that reports no compute type. These cases are the
+// documented API, which returns compute_type if the client set it and effective_compute_type
+// for the compute the app runs on.
+func TestAppOverrideChangeDesc_ComputeType(t *testing.T) {
+	tests := []struct {
+		name       string
+		configured any
+		remote     *AppRemote
+		want       deployplan.ActionType
+	}{
+		{
+			name:       "added to config, same as effective",
+			configured: apps.AppComputeTypeProvisioned,
+			remote:     &AppRemote{EffectiveComputeType: apps.AppComputeTypeProvisioned},
+			want:       deployplan.Skip,
+		},
+		{
+			name:       "differs from effective",
+			configured: apps.AppComputeTypeLiquid,
+			remote:     &AppRemote{EffectiveComputeType: apps.AppComputeTypeProvisioned},
+			want:       deployplan.Recreate,
+		},
+		{
+			name:       "differs from the value the app was created with",
+			configured: apps.AppComputeTypeLiquid,
+			remote:     &AppRemote{ComputeType: apps.AppComputeTypeProvisioned},
+			want:       deployplan.Recreate,
+		},
+		{
+			name:       "remote reports no compute type",
+			configured: apps.AppComputeTypeLiquid,
+			remote:     &AppRemote{},
+			want:       deployplan.Skip,
+		},
+		{
+			name:       "removed from config",
+			configured: nil,
+			remote:     &AppRemote{ComputeType: apps.AppComputeTypeProvisioned, EffectiveComputeType: apps.AppComputeTypeProvisioned},
+			want:       deployplan.Skip,
+		},
+		{
+			name:       "app deleted out of band",
+			configured: apps.AppComputeTypeProvisioned,
+			remote:     nil,
+			want:       deployplan.Recreate,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			change := &ChangeDesc{Action: deployplan.Recreate, New: tt.configured}
+			err := (&ResourceApp{}).OverrideChangeDesc(t.Context(), structpath.MustParsePath("compute_type"), change, tt.remote)
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, change.Action)
+		})
+	}
 }
