@@ -15,9 +15,12 @@ import (
 	"time"
 
 	"github.com/databricks/cli/bundle/deployplan"
+	"github.com/databricks/cli/libs/diag"
 	"github.com/databricks/cli/libs/env"
 	"github.com/databricks/cli/libs/httptransport"
+	"github.com/databricks/cli/libs/logdiag"
 	"github.com/databricks/cli/libs/retry"
+	"github.com/databricks/cli/libs/structs/structpath"
 	"github.com/databricks/cli/libs/testserver"
 	"github.com/databricks/databricks-sdk-go"
 	"github.com/databricks/databricks-sdk-go/apierr"
@@ -845,4 +848,38 @@ func TestAppDoCreate_RejectsTakenNameAfterSDKRetriedReset(t *testing.T) {
 	_, err := s.doCreate(t)
 	require.ErrorContains(t, err, "app test-app exists but was not created by this deployment")
 	requireStatus(t, err, 409)
+}
+
+// compute_type is applied only on create, so the plan skips a changed value. The hook warns
+// about it, as a diagnostic, only for an app that exists.
+func TestAppOverrideChangeDesc_ComputeTypeWarning(t *testing.T) {
+	existing := &AppRemote{Name: "test-app"}
+	tests := []struct {
+		name     string
+		old, new any
+		remote   *AppRemote
+		want     int
+	}{
+		{"changed", apps.AppComputeTypeProvisioned, apps.AppComputeTypeLiquid, existing, 1},
+		{"unchanged", apps.AppComputeTypeProvisioned, apps.AppComputeTypeProvisioned, existing, 0},
+		{"added to config", nil, apps.AppComputeTypeProvisioned, existing, 0},
+		{"removed from config", apps.AppComputeTypeProvisioned, nil, existing, 0},
+		{"app deleted out of band", apps.AppComputeTypeProvisioned, apps.AppComputeTypeLiquid, nil, 0},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx := logdiag.InitContext(t.Context())
+			logdiag.SetCollect(ctx, true)
+			change := &ChangeDesc{Action: deployplan.Skip, Old: tt.old, New: tt.new}
+			err := (&ResourceApp{}).OverrideChangeDesc(ctx, structpath.MustParsePath("compute_type"), change, tt.remote)
+			require.NoError(t, err)
+			assert.Equal(t, deployplan.Skip, change.Action)
+			diags := logdiag.FlushCollected(ctx)
+			require.Len(t, diags, tt.want)
+			if tt.want == 1 {
+				assert.Equal(t, diag.Warning, diags[0].Severity)
+				assert.Contains(t, diags[0].Summary, "app test-app: compute_type cannot change after the app is created")
+			}
+		})
+	}
 }
