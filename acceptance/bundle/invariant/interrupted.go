@@ -485,7 +485,7 @@ func (f *resourceFault) String() string {
 // the reference's, unless the deploy got further. A create that applied leaves an update; for an
 // update or a delete, see InterruptedUpdate and InterruptedDelete. stateRecorded: the state
 // already holds the target as the reference's end does (for a delete, it no longer has it).
-// waitFailed: the deploy failed in WaitAfterUpdate.
+// waitFailed: the deploy failed in the wait after the update.
 func (f *resourceFault) want(stateRecorded, waitFailed bool) string {
 	switch {
 	case f.action == "create" && !f.appliedNothing():
